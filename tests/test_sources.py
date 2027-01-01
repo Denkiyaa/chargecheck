@@ -93,7 +93,53 @@ class Dedupe(unittest.TestCase):
         self.assertEqual(len(chargecheck.dedupe([mouse, keyboard])), 2)
 
 
+class Gamepads(unittest.TestCase):
+    XBOX_KEYS = "7cdb000000000000 0 0 0 0"
+
+    def pad(self, root, port, keys=XBOX_KEYS, where="devices/pci0/usb1", uniq=""):
+        usb = root / where / port
+        node = usb / f"{port}:1.0/input/input-{port}"
+        for name, text in (("capabilities/key", keys), ("id/bustype", "0003"), ("id/vendor", "045e"),
+                           ("id/product", "028e"), ("uniq", uniq), ("name", "Microsoft X-Box 360 pad")):
+            write(node / name, text + "\n")
+        write(usb / "idVendor", "045e\n")
+        write(usb / "product", "gamepad\n")
+        (root / "class").mkdir(exist_ok=True)
+        (root / "class" / f"input-{port}").symlink_to(node)
+
+    def rows(self, *pads):
+        with tempfile.TemporaryDirectory() as tmp:
+            for pad in pads:
+                self.pad(Path(tmp), **pad)
+            return chargecheck.gamepad_rows(Path(tmp) / "class")
+
+    def test_pad_without_battery_is_shown_as_connected(self):
+        [item] = self.rows(dict(port="1-1"))
+        self.assertEqual((item["name"], item["icon"], item["level"], item["state"]),
+                         ("Game Controller", "input-gamepad", None, "connected"))
+
+    def test_other_inputs_and_virtual_pads_are_ignored(self):
+        self.assertEqual(self.rows(dict(port="1-1", keys="1f0000 0 0 0 0"), dict(port="1-2", keys="fffe"),
+                                   dict(port="1-3", where="devices/virtual/input")), [])
+
+    def test_battery_reading_wins_over_plain_presence(self):
+        [pad] = self.rows(dict(port="1-1", uniq="aa:bb:cc:dd:ee:ff"))
+        battery = chargecheck.row("aa:bb:cc:dd:ee:ff", "Acme Pad", "gamepad", 70)
+        self.assertEqual(chargecheck.dedupe([battery, pad]), [battery])
+
+    def test_two_identical_pads_stay_separate(self):
+        self.assertEqual(len(chargecheck.dedupe(self.rows(dict(port="1-1"), dict(port="1-2")))), 2)
+
+
 class Headsets(unittest.TestCase):
+    def test_headset_reported_by_kernel_and_manager_shows_once(self):
+        kernel = dict(chargecheck.row("k", "Nova", "headset", 100, "discharging"), vendor="1038")
+        mouse = dict(chargecheck.row("m", "Some Mouse", "mouse", 50), vendor="1038")
+        off = chargecheck.row("arctis", "Nova", "headset", state="offline")
+        failed = chargecheck.row("arctis", "Nova", "headset")
+        self.assertEqual(chargecheck.drop_kernel_headset([kernel, mouse], [off]), [mouse])
+        self.assertEqual(chargecheck.drop_kernel_headset([kernel, mouse], [failed]), [kernel, mouse])
+
     def test_asm_ignores_retained_battery_while_off(self):
         status = {"headset": {"headset_power_status": {"value": "off"}, "headset_battery_charge": {"value": 7}}}
         self.assertIsNone(chargecheck.asm_row(status)["level"])

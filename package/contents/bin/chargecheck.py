@@ -7,6 +7,7 @@ Sources:
 - BlueZ Battery1 of connected Bluetooth devices (earbuds, headphones, ...)
 - Arctis Sound Manager's D-Bus status, when it is running
 - HeadsetControl, when installed
+- connected game controllers that report no battery at all, shown without a level
 - 2.4 GHz keyboard receivers that need a vendor battery query, see receiver.py
 """
 import json
@@ -45,7 +46,7 @@ GENERIC_NAMES = {
 }
 # Words that say nothing about the model, as in "2.4G RF Keyboard & Mouse" or "USB Receiver".
 FILLER_WORDS = {"rf", "hid", "device", "keyboard", "mouse", "and", "gaming", "composite", "generic",
-                "optical", "headset", "headphones", "controller", "combo", "mini", "pro", "2.4", "5.8g"}
+                "optical", "headset", "headphones", "controller", "gamepad", "joystick", "combo", "mini", "pro", "2.4", "5.8g"}
 
 
 def display_name(name, kind):
@@ -56,7 +57,7 @@ def display_name(name, kind):
 
 
 def row(key, name, kind, level=None, state="unknown", detail="", stale=False):
-    return dict(id=key, name=display_name(name, kind), icon=ICONS.get(kind, ICONS["other"]),
+    return dict(id=key, name=display_name(name, kind), kind=kind, icon=ICONS.get(kind, ICONS["other"]),
                 level=percent(level), state=state, detail=detail, stale=stale)
 
 
@@ -79,6 +80,17 @@ def kind_from_name(name):
     return None
 
 
+def has_usb_audio(interface):
+    """True when a USB interface belongs to a device that also carries audio, such as a headset dongle."""
+    for other in interface.parent.glob("*:*/bInterfaceClass"):
+        try:
+            if other.read_text().strip() == "01":
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def input_kind(hid):
     """Guess the device type from the input nodes of a HID device.
 
@@ -88,6 +100,8 @@ def input_kind(hid):
     nodes = sorted((hid / "input").glob("input*"))
     interface = hid.resolve().parent
     if (interface / "bInterfaceNumber").exists():  # USB receiver, not Bluetooth
+        if has_usb_audio(interface):
+            return "headset"
         nodes += sorted(interface.parent.glob("*/*/input/input*"))
     found = set()
     for node in nodes:
@@ -140,6 +154,52 @@ def power_supply_rows(root=Path("/sys/class/power_supply")):
         asleep = item["level"] == 0 and item["state"] not in ("charging", "full")
         if props.get("POWER_SUPPLY_ONLINE", "1") != "1" or asleep:
             item.update(level=None, state="offline", detail="Asleep or off")
+        result.append(item)
+    return result
+
+
+BTN_GAMEPAD = 0x130
+
+
+def has_key(caps, code):
+    """Test one bit of a sysfs capability bitmap: hex words of 64 bits, highest first."""
+    words = caps.split()[::-1]
+    return code // 64 < len(words) and bool(int(words[code // 64], 16) >> code % 64 & 1)
+
+
+def gamepad_rows(root=Path("/sys/class/input")):
+    """Every connected game controller, without a level.
+
+    Controllers in wired Xbox 360 mode have no battery field in their protocol,
+    so no power_supply exists for them. Those that do report a battery are
+    found by another source as well, and dedupe() keeps that reading.
+    """
+    result = []
+    for node in sorted(root.glob("input*")):
+        path = node.resolve()
+        if "/devices/virtual/input/" in str(path):  # created by software, e.g. Steam Input
+            continue
+        try:
+            if not has_key((node / "capabilities/key").read_text(), BTN_GAMEPAD):
+                continue
+            bus, vendor, product = ((node / "id" / part).read_text().strip().lower()
+                                    for part in ("bustype", "vendor", "product"))
+            address = mac((node / "uniq").read_text())
+            name = (node / "name").read_text().strip()
+        except (OSError, ValueError):
+            continue
+        if bus == "0003":  # the driver's name for a clone is that of the original
+            try:
+                usb = next(parent for parent in path.parents if (parent / "idVendor").exists())
+                name = (usb / "product").read_text().strip() or name
+                port = usb.name
+            except (OSError, StopIteration):
+                port = node.name
+        else:
+            port = node.name
+        item = row(address or f"pad-{vendor}{product}-{port}", clean_name(name), "gamepad", state="connected",
+                   detail="Connected · battery not reported in this mode")
+        item["vendor"] = vendor if bus == "0003" else ""
         result.append(item)
     return result
 
@@ -283,6 +343,8 @@ def same_device(a, b):
         return True
     if live(a) and live(b):
         return False
+    if a["state"] == b["state"] == "connected":  # two controllers on two ports
+        return False
     if a.get("vendor") and a.get("vendor") == b.get("vendor") and a["icon"] == b["icon"]:
         return True
     small, large = sorted((name_tokens(a["name"]), name_tokens(b["name"])), key=len)
@@ -304,6 +366,13 @@ def dedupe(devices):
     return unique
 
 
+def drop_kernel_headset(devices, asm):
+    """Recent kernels also report the headset Arctis Sound Manager drives; keep the manager's reading."""
+    if not any(item["id"] == "arctis" and (live(item) or item["state"] == "offline") for item in asm):
+        return devices
+    return [item for item in devices if (item.get("vendor"), item["kind"]) != (ASM_VENDOR, "headset")]
+
+
 def collect():
     errors = []
     devices = power_supply_rows()
@@ -314,7 +383,10 @@ def collect():
         devices.append(item)
     extra, asm = dbus_rows(errors)
     # Arctis Sound Manager owns the headset's HID interface; don't compete with it.
-    devices += extra + ([] if asm else headsetcontrol_rows())
+    devices = drop_kernel_headset(devices, extra) + extra
+    if not asm and not any(item["kind"] == "headset" and live(item) for item in devices):
+        devices += headsetcontrol_rows()
+    devices += gamepad_rows()
     return dict(devices=dedupe(devices), errors=errors, updated=int(time.time()))
 
 

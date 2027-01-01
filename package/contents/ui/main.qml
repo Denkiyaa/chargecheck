@@ -64,35 +64,17 @@ PlasmoidItem {
     Timer { interval: root.refreshMs; running: true; repeat: true; onTriggered: root.refresh() }
     Component.onCompleted: refresh()
 
-    // The box hugs the right edge and grows with the device count.
     fullRepresentation: Item {
-        readonly property int boxWidth: Math.max(160, root.devices.length * 68 + 20)
-        Layout.minimumWidth: boxWidth
-        Layout.preferredWidth: boxWidth
-        Layout.minimumHeight: 88
-        Layout.preferredHeight: 88
-        Rectangle {
+        Layout.minimumWidth: strip.implicitWidth
+        Layout.preferredWidth: strip.implicitWidth
+        Layout.minimumHeight: strip.implicitHeight
+        Layout.preferredHeight: strip.implicitHeight
+        // The strip hugs the right edge and grows with the device count.
+        DeviceStrip {
+            id: strip
             anchors { top: parent.top; right: parent.right; bottom: parent.bottom }
-            width: parent.boxWidth
-            color: "#e619202c"
-            radius: 18
-            border.color: "#44556477"
-            Row {
-                anchors.centerIn: parent
-                spacing: 6
-                Repeater {
-                    model: root.devices
-                    delegate: DeviceCard {}
-                }
-            }
-            Text {
-                anchors.centerIn: parent
-                width: parent.width - 24
-                visible: root.devices.length === 0
-                text: root.errorText || "No battery devices found"
-                color: "#8390a3"; font.pixelSize: 12
-                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-            }
+            devices: root.devices
+            message: root.errorText
         }
     }
 }

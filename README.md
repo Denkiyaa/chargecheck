@@ -6,7 +6,7 @@ mouse, keyboard, headset, earbuds and controllers in one strip.
 ![ChargeCheck on the desktop](docs/hero.png)
 
 - **Finds devices on its own.** No configuration and no hard-coded device list.
-- **Shows charging state.** A pulsing bolt appears while charging, the ring turns orange at 20%, and you get a notification at 15%.
+- **Shows charging state.** A pulsing bolt appears while charging, the ring turns orange at 20% and red at 10%, and you get a notification at 15%.
 - **Doesn't drain what it measures.** Keyboards that have to be queried over the air are only asked while you are typing. When they are idle the last reading is shown dimmed instead of waking them up.
 - **Read-only.** It never changes a device setting.
 
@@ -21,10 +21,14 @@ mouse, keyboard, headset, earbuds and controllers in one strip.
 | [HeadsetControl](https://github.com/Sapd/HeadsetControl) | USB and 2.4 GHz gaming headsets |
 | [Arctis Sound Manager](https://github.com/loteran/Arctis-Sound-Manager) | Headsets it manages, used instead of HeadsetControl when it is running |
 | Receiver query | 2.4 GHz keyboard receivers that don't report a battery to the kernel |
+| Input devices | Game controllers that report no battery, shown as connected |
 
 The device type and icon come from the device's input capabilities, not from a list of known models.
 Names are the ones devices report about themselves. When a receiver only calls itself something
 like "2.4G Receiver", it is shown as "Wireless Mouse", "Wireless Keyboard" and so on.
+
+Controllers in wired Xbox 360 mode can't report a battery: that protocol has no field for it. They appear
+with a dotted ring and "On". If yours has another mode or Bluetooth, its level may show up there.
 
 ## Install
 
